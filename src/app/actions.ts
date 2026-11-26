@@ -10,14 +10,11 @@ import {
   requireUser,
   verifyPassword,
 } from "@/lib/auth";
-import { parseStudentNo } from "@/lib/student-id";
-import { resolveStudentNo } from "@/lib/student-registry";
 import {
   inviteCodeSchema,
   nicknameSchema,
   passwordSchema,
   postSchema,
-  studentNoSchema,
 } from "@/lib/validators";
 import { matchPost } from "@/lib/matching";
 import { notify } from "@/lib/notify";
@@ -98,22 +95,16 @@ export async function bindStudentNo(formData: FormData): Promise<void> {
   const user = await requireUser();
   if (user.authLevel !== "INVITE") fail("/me", "你已绑定过学号");
 
+  // 不做任何格式/学院校验，填什么存什么
   const studentNo = field(formData, "studentNo").trim();
-  const sid = studentNoSchema.safeParse(studentNo);
-  if (!sid.success) fail("/me", sid.error.issues[0].message);
-
-  const parsed = parseStudentNo(studentNo);
-  if (!parsed.ok) fail("/me", parsed.error);
-
-  const resolved = await resolveStudentNo(parsed.value);
-  if (!resolved.ok) fail("/me", resolved.error);
+  if (!studentNo) fail("/me", "请输入学号");
 
   const existingNo = await prisma.user.findUnique({
     where: { studentNo },
     select: { id: true },
   });
   if (existingNo && existingNo.id !== user.id) {
-    fail("/me", "该学号已被其他账号注册，如有疑问请联系管理员");
+    fail("/me", "该学号已被其他账号使用，如有疑问请联系管理员");
   }
 
   await prisma.user.update({
@@ -121,17 +112,10 @@ export async function bindStudentNo(formData: FormData): Promise<void> {
     data: {
       studentNo,
       authLevel: "STUDENT",
-      enrollYear: parsed.value.enrollYear,
-      collegeCode: parsed.value.collegeCode,
-      collegeName: resolved.value.collegeName,
-      majorCode: parsed.value.majorCode,
-      majorName: resolved.value.majorName,
-      classNo: parsed.value.classNo,
-      serialNo: parsed.value.serialNo,
     },
   });
 
-  fail("/me", "", { notice: "学号绑定成功，现在可以发帖了" });
+  fail("/me", "", { notice: "学号已保存，现在可以发帖了" });
 }
 
 export async function login(formData: FormData): Promise<void> {
@@ -156,8 +140,8 @@ export async function login(formData: FormData): Promise<void> {
 
   await createSession(user.id);
 
-  // 邀请码用户还没绑定学号的，登录后强制跳转到绑定页面
-  if (user.authLevel === "INVITE" && !user.studentNo) {
+  // 普通邀请码用户还没绑定学号的，登录后引导到绑定页面；管理员无需绑定
+  if (!isAdmin(user) && user.authLevel === "INVITE" && !user.studentNo) {
     redirect("/me");
   }
 
@@ -192,8 +176,8 @@ export async function changePassword(formData: FormData): Promise<void> {
 export async function createPost(formData: FormData): Promise<void> {
   const user = await requireUser();
 
-  // 邀请码用户必须先绑定学号才能发帖
-  if (user.authLevel === "INVITE" && !user.studentNo) {
+  // 邀请码用户必须先绑定学号才能发帖（管理员除外）
+  if (!isAdmin(user) && user.authLevel === "INVITE" && !user.studentNo) {
     fail("/me", "请先绑定学号再发帖");
   }
 

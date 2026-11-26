@@ -40,6 +40,9 @@ export default async function AdminIdsPage({
         <Link href="/admin/tags" className="text-slate-500 hover:text-slate-700">
           标签
         </Link>
+        <Link href="/admin/tags#invites" className="text-slate-500 hover:text-slate-700">
+          邀请码
+        </Link>
       </div>
 
       {error && (

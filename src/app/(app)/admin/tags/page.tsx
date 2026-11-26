@@ -75,7 +75,7 @@ export default async function AdminTagsPage({
       )}
 
       {/* 邀请码管理 */}
-      <section className="card space-y-3">
+      <section id="invites" className="card space-y-3">
         <h2 className="font-medium">邀请码管理</h2>
         <p className="text-xs text-slate-500">
           邀请码是用户注册的唯一凭证。可以批量生成、设置每个码能被几个人使用、以及过期时间。

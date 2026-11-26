@@ -17,7 +17,8 @@ export default async function MePage({
     orderBy: { createdAt: "desc" },
   });
 
-  const needBind = user.authLevel === "INVITE" && !user.studentNo;
+  const isAdminUser = user.role === "ADMIN" || user.role === "SUPER_ADMIN";
+  const needBind = !isAdminUser && user.authLevel === "INVITE" && !user.studentNo;
 
   return (
     <div className="space-y-4">
@@ -68,7 +69,7 @@ export default async function MePage({
           <div>
             <h2 className="font-medium">绑定学号</h2>
             <p className="mt-1 text-xs text-slate-500">
-              发帖子前需要先绑定你的学号。绑定后身份就与你的学校绑定。
+              发帖前需要先填学号，方便同学认出你。
             </p>
           </div>
           <form action={bindStudentNo} className="space-y-3">
@@ -76,13 +77,9 @@ export default async function MePage({
               <input
                 name="studentNo"
                 className="input"
-                inputMode="numeric"
-                placeholder="12 位数字学号"
+                placeholder="填写你的学号"
                 required
               />
-              <p className="mt-1 text-xs text-slate-400">
-                共 12 位：年份 4 位 + 学院 2 位 + 专业 2 位 + 班级 2 位 + 学号 2 位
-              </p>
             </div>
             <button type="submit" className="btn">
               绑定学号
