@@ -14,7 +14,7 @@ model User {
   id            String   @id @default(cuid())
   studentNo     String?  @unique
   authLevel     String   @default("STUDENT") // STUDENT | INVITE
-  role          String   @default("USER") // USER | ADMIN
+  role          String   @default("USER") // USER | ADMIN | SUPER_ADMIN
   nickname      String
   nicknameLower String   @unique
   passwordHash  String
@@ -33,6 +33,7 @@ model User {
   groupMembers  MatchGroupMember[]
   notifications Notification[]
   tagRequests   TagRequest[]
+  comments      Comment[]
 }
 
 model InviteCode {
@@ -83,15 +84,32 @@ model Post {
   contact     String?
   visibleToId String?
   visibleTo   User?     @relation("PostVisibleTo", fields: [visibleToId], references: [id])
-  activeUntil DateTime
-  deletedAt   DateTime?
-  createdAt   DateTime  @default(now())
+  activeUntil   DateTime
+  hiddenByAdmin DateTime? // 管理员强制隐藏后，仅作者自己可见
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
 
-  tags    PostTag[]
-  members MatchGroupMember[]
+  tags     PostTag[]
+  members  MatchGroupMember[]
+  comments Comment[]
 
   @@index([authorId])
   @@index([createdAt])
+}
+
+// 帖子下的回复/评论
+model Comment {
+  id                String    @id @default(cuid())
+  postId            String
+  post              Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId          String
+  author            User      @relation(fields: [authorId], references: [id])
+  content           String
+  onlyAuthorVisible Boolean   @default(false) // 仅楼主可见
+  deletedAt         DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([postId, createdAt])
 }
 
 model PostTag {

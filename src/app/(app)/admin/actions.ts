@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireAdmin, requireSuperAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { notify } from "@/lib/notify";
 import { createTag, normalizeTagName } from "@/lib/tags";
@@ -321,3 +321,155 @@ export async function rejectTagRequest(formData: FormData): Promise<void> {
 
   back("/admin/tags", "", { notice: `已拒绝标签申请「${request.name}」` });
 }
+
+// ===== 超级管理员设置管理员 =====
+
+export async function setUserRole(formData: FormData): Promise<void> {
+  // 只有超级管理员可以设置其他管理员
+  const me = await requireSuperAdmin();
+  const nickname = text(formData, "nickname");
+  const role = text(formData, "role");
+
+  if (!nickname) back("/admin/tags", "缺少用户昵称");
+  if (!["USER", "ADMIN", "SUPER_ADMIN"].includes(role)) {
+    back("/admin/tags", "角色值不合法");
+  }
+
+  const target = await prisma.user.findUnique({
+    where: { nicknameLower: nickname.toLowerCase() },
+    select: { id: true, nickname: true },
+  });
+  if (!target) back("/admin/tags", `找不到用户「${nickname}」`);
+
+  // 不能取消自己的超级管理员身份
+  if (target.id === me.id && role !== "SUPER_ADMIN") {
+    back("/admin/tags", "不能取消自己的超级管理员身份");
+  }
+
+  await prisma.user.update({ where: { id: target.id }, data: { role } });
+
+  const roleLabel =
+    role === "SUPER_ADMIN" ? "超级管理员" : role === "ADMIN" ? "管理员" : "普通用户";
+  back("/admin/tags", "", { notice: `已将「${target.nickname}」设为 ${roleLabel}` });
+}
+
+// ===== 管理员查看全部帖子（含已隐藏/已删除） =====
+
+export async function adminDeletePost(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const postId = text(formData, "postId");
+  if (!postId) back("/admin/tags", "缺少帖子");
+
+  const post = await prisma.post.findUnique({ where: { id: postId }, select: { title: true } });
+  if (!post) back("/admin/tags", "帖子不存在");
+
+  await prisma.post.update({
+    where: { id: postId },
+    data: { deletedAt: new Date() },
+  });
+  back("/admin/tags", "", { notice: `已删除帖子「${post.title}」` });
+}
+
+export async function adminHidePost(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const postId = text(formData, "postId");
+  if (!postId) back("/admin/tags", "缺少帖子");
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { title: true, hiddenByAdmin: true },
+  });
+  if (!post) back("/admin/tags", "帖子不存在");
+  if (post.hiddenByAdmin) back("/admin/tags", "帖子已隐藏");
+
+  await prisma.post.update({
+    where: { id: postId },
+    data: { hiddenByAdmin: new Date() },
+  });
+  back("/admin/tags", "", { notice: `已隐藏帖子「${post.title}」（仅作者可见）` });
+}
+
+export async function adminShowPost(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const postId = text(formData, "postId");
+  if (!postId) back("/admin/tags", "缺少帖子");
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { title: true, hiddenByAdmin: true },
+  });
+  if (!post) back("/admin/tags", "帖子不存在");
+  if (!post.hiddenByAdmin) back("/admin/tags", "帖子未被隐藏");
+
+  await prisma.post.update({
+    where: { id: postId },
+    data: { hiddenByAdmin: null },
+  });
+  back("/admin/tags", "", { notice: `已恢复帖子「${post.title}」` });
+}
+
+// ===== 邀请码管理 =====
+
+const INVITE_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function randomInviteCode(length = 10): string {
+  let out = "";
+  for (let i = 0; i < length; i += 1) {
+    out += INVITE_CODE_CHARS[Math.floor(Math.random() * INVITE_CODE_CHARS.length)];
+  }
+  return out;
+}
+
+export async function createInvites(formData: FormData): Promise<void> {
+  await requireAdmin();
+
+  const count = Number(text(formData, "count") || "1");
+  const uses = Number(text(formData, "uses") || "1");
+  const note = text(formData, "note") || undefined;
+  const daysRaw = text(formData, "days");
+
+  if (!Number.isFinite(count) || count < 1 || count > 50) {
+    back("/admin/tags", "数量必须是 1–50 之间的整数");
+  }
+  if (!Number.isFinite(uses) || uses < 1 || uses > 100) {
+    back("/admin/tags", "可使用次数必须是 1–100 之间的整数");
+  }
+
+  let expiresAt: Date | undefined;
+  if (daysRaw) {
+    const days = Number(daysRaw);
+    if (!Number.isFinite(days) || days < 1 || days > 365) {
+      back("/admin/tags", "有效期必须是 1–365 之间的整数（天数）");
+    }
+    expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  }
+
+  const created: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    let code = randomInviteCode();
+    // 极端情况下避免重复
+    for (let tries = 0; tries < 3; tries += 1) {
+      const exists = await prisma.inviteCode.findUnique({ where: { code } });
+      if (!exists) break;
+      code = randomInviteCode();
+    }
+    await prisma.inviteCode.create({
+      data: { code, maxUses: uses, note, expiresAt },
+    });
+    created.push(code);
+  }
+
+  const noticeMsg = `已生成 ${count} 个邀请码：${created.join(", ")}`;
+  // 长消息存到 session？这里直接截断以免 URL 太长
+  back("/admin/tags", "", { notice: count <= 10 ? noticeMsg : `已生成 ${count} 个邀请码` });
+}
+
+export async function revokeInvite(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const code = text(formData, "code");
+  if (!code) back("/admin/tags", "缺少邀请码");
+
+  await prisma.inviteCode.deleteMany({ where: { code } });
+  back("/admin/tags", "", { notice: `已撤销邀请码 ${code}` });
+}
+

@@ -6,6 +6,7 @@ import {
   createSession,
   destroySession,
   hashPassword,
+  isAdmin,
   requireUser,
   verifyPassword,
 } from "@/lib/auth";
@@ -44,85 +45,31 @@ async function nicknameTaken(nickname: string): Promise<boolean> {
   return Boolean(found);
 }
 
-export async function registerStudent(formData: FormData): Promise<void> {
-  const nickname = field(formData, "nickname");
-  const password = field(formData, "password");
-  const studentNo = field(formData, "studentNo").trim();
-
-  const nick = nicknameSchema.safeParse(nickname);
-  if (!nick.success) fail("/register", nick.error.issues[0].message, { tab: "student" });
-
-  const pw = passwordSchema.safeParse(password);
-  if (!pw.success) fail("/register", pw.error.issues[0].message, { tab: "student" });
-
-  const sid = studentNoSchema.safeParse(studentNo);
-  if (!sid.success) fail("/register", sid.error.issues[0].message, { tab: "student" });
-
-  const parsed = parseStudentNo(studentNo);
-  if (!parsed.ok) fail("/register", parsed.error, { tab: "student" });
-
-  const resolved = await resolveStudentNo(parsed.value);
-  if (!resolved.ok) fail("/register", resolved.error, { tab: "student" });
-
-  const existingNo = await prisma.user.findUnique({
-    where: { studentNo },
-    select: { id: true },
-  });
-  if (existingNo) {
-    fail("/register", "该学号已注册，如有疑问请联系管理员", { tab: "student" });
-  }
-
-  if (await nicknameTaken(nickname)) {
-    fail("/register", "该昵称已被使用", { tab: "student" });
-  }
-
-  const user = await prisma.user.create({
-    data: {
-      studentNo,
-      authLevel: "STUDENT",
-      nickname: nickname.trim(),
-      nicknameLower: nickname.trim().toLowerCase(),
-      passwordHash: await hashPassword(password),
-      enrollYear: parsed.value.enrollYear,
-      collegeCode: parsed.value.collegeCode,
-      collegeName: resolved.value.collegeName,
-      majorCode: parsed.value.majorCode,
-      majorName: resolved.value.majorName,
-      classNo: parsed.value.classNo,
-      serialNo: parsed.value.serialNo,
-    },
-    select: { id: true },
-  });
-
-  await createSession(user.id);
-  redirect("/");
-}
-
 export async function registerInvite(formData: FormData): Promise<void> {
   const nickname = field(formData, "nickname");
   const password = field(formData, "password");
   const codeRaw = field(formData, "inviteCode").trim().toUpperCase();
 
   const nick = nicknameSchema.safeParse(nickname);
-  if (!nick.success) fail("/register", nick.error.issues[0].message, { tab: "invite" });
+  if (!nick.success) fail("/register", nick.error.issues[0].message);
 
   const pw = passwordSchema.safeParse(password);
-  if (!pw.success) fail("/register", pw.error.issues[0].message, { tab: "invite" });
+  if (!pw.success) fail("/register", pw.error.issues[0].message);
 
   const code = inviteCodeSchema.safeParse(codeRaw);
-  if (!code.success) fail("/register", code.error.issues[0].message, { tab: "invite" });
+  if (!code.success) fail("/register", code.error.issues[0].message);
 
   const invite = await prisma.inviteCode.findUnique({ where: { code: codeRaw } });
-  if (!invite) fail("/register", "邀请码无效", { tab: "invite" });
+  if (!invite) fail("/register", "邀请码无效");
   if (invite.expiresAt && invite.expiresAt.getTime() < Date.now()) {
-    fail("/register", "邀请码已过期", { tab: "invite" });
+    fail("/register", "邀请码已过期");
   }
   if (invite.usedCount >= invite.maxUses) {
-    fail("/register", "邀请码已用完", { tab: "invite" });
+    fail("/register", "邀请码已用完");
   }
 
   if (await nicknameTaken(nickname)) {
-    fail("/register", "该昵称已被使用", { tab: "invite" });
+    fail("/register", "该昵称已被使用");
   }
 
   const user = await prisma.$transaction(async (tx) => {
@@ -143,7 +90,48 @@ export async function registerInvite(formData: FormData): Promise<void> {
   });
 
   await createSession(user.id);
-  redirect("/");
+  // 邀请码注册后，需要绑定学号才能发帖，跳转到 /me
+  redirect("/me");
+}
+
+export async function bindStudentNo(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  if (user.authLevel !== "INVITE") fail("/me", "你已绑定过学号");
+
+  const studentNo = field(formData, "studentNo").trim();
+  const sid = studentNoSchema.safeParse(studentNo);
+  if (!sid.success) fail("/me", sid.error.issues[0].message);
+
+  const parsed = parseStudentNo(studentNo);
+  if (!parsed.ok) fail("/me", parsed.error);
+
+  const resolved = await resolveStudentNo(parsed.value);
+  if (!resolved.ok) fail("/me", resolved.error);
+
+  const existingNo = await prisma.user.findUnique({
+    where: { studentNo },
+    select: { id: true },
+  });
+  if (existingNo && existingNo.id !== user.id) {
+    fail("/me", "该学号已被其他账号注册，如有疑问请联系管理员");
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      studentNo,
+      authLevel: "STUDENT",
+      enrollYear: parsed.value.enrollYear,
+      collegeCode: parsed.value.collegeCode,
+      collegeName: resolved.value.collegeName,
+      majorCode: parsed.value.majorCode,
+      majorName: resolved.value.majorName,
+      classNo: parsed.value.classNo,
+      serialNo: parsed.value.serialNo,
+    },
+  });
+
+  fail("/me", "", { notice: "学号绑定成功，现在可以发帖了" });
 }
 
 export async function login(formData: FormData): Promise<void> {
@@ -167,6 +155,12 @@ export async function login(formData: FormData): Promise<void> {
   }
 
   await createSession(user.id);
+
+  // 邀请码用户还没绑定学号的，登录后强制跳转到绑定页面
+  if (user.authLevel === "INVITE" && !user.studentNo) {
+    redirect("/me");
+  }
+
   redirect("/");
 }
 
@@ -197,6 +191,12 @@ export async function changePassword(formData: FormData): Promise<void> {
 
 export async function createPost(formData: FormData): Promise<void> {
   const user = await requireUser();
+
+  // 邀请码用户必须先绑定学号才能发帖
+  if (user.authLevel === "INVITE" && !user.studentNo) {
+    fail("/me", "请先绑定学号再发帖");
+  }
+
   const tagIds = Array.from(new Set(formData.getAll("tags").map(String).filter(Boolean)));
   const contact = field(formData, "contact").trim();
   const visibleToNickname = field(formData, "visibleToNickname").trim();
@@ -273,7 +273,10 @@ export async function deletePost(formData: FormData): Promise<void> {
     where: { id: postId },
     select: { authorId: true },
   });
-  if (!post || post.authorId !== user.id) {
+  if (!post) fail("/me", "帖子不存在");
+
+  // 作者自己 或 管理员（包括超级管理员）可以删除
+  if (post.authorId !== user.id && !isAdmin(user)) {
     fail("/me", "帖子不存在");
   }
 
@@ -283,6 +286,46 @@ export async function deletePost(formData: FormData): Promise<void> {
   });
 
   redirect("/me");
+}
+
+// 管理员：强制隐藏帖子（仅作者自己可见）
+export async function adminHidePost(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  if (!isAdmin(user)) redirect("/");
+
+  const postId = field(formData, "postId");
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { title: true, hiddenByAdmin: true },
+  });
+  if (!post || post.hiddenByAdmin) fail("/admin/tags", "帖子不存在或已隐藏");
+
+  await prisma.post.update({
+    where: { id: postId },
+    data: { hiddenByAdmin: new Date() },
+  });
+
+  fail("/admin/tags", "", { notice: `已隐藏帖子「${post.title}」（仅作者可见）` });
+}
+
+// 管理员：恢复隐藏的帖子
+export async function adminShowPost(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  if (!isAdmin(user)) redirect("/");
+
+  const postId = field(formData, "postId");
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { title: true, hiddenByAdmin: true },
+  });
+  if (!post || !post.hiddenByAdmin) fail("/admin/tags", "帖子不存在或未隐藏");
+
+  await prisma.post.update({
+    where: { id: postId },
+    data: { hiddenByAdmin: null },
+  });
+
+  fail("/admin/tags", "", { notice: `已恢复帖子「${post.title}」` });
 }
 
 export async function requestTag(formData: FormData): Promise<void> {
@@ -326,4 +369,70 @@ export async function markAllRead(): Promise<void> {
     data: { readAt: new Date() },
   });
   redirect("/notifications");
+}
+
+// ===== 回复功能 =====
+
+export async function createComment(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const postId = field(formData, "postId");
+  const content = field(formData, "content").trim();
+  const onlyAuthorRaw = field(formData, "onlyAuthorVisible");
+
+  if (!content) fail(`/posts/${postId}`, "回复内容不能为空");
+  if (content.length > 500) fail(`/posts/${postId}`, "回复最多 500 字");
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId, deletedAt: null },
+    select: { id: true, authorId: true, title: true },
+  });
+  if (!post) fail("/", "帖子不存在");
+
+  const onlyAuthorVisible = onlyAuthorRaw === "on";
+
+  const comment = await prisma.comment.create({
+    data: {
+      postId,
+      authorId: user.id,
+      content,
+      onlyAuthorVisible,
+    },
+    select: { id: true },
+  });
+
+  // 如果回复选择仅楼主可见，给楼主发一条站内通知
+  if (onlyAuthorVisible && post.authorId !== user.id) {
+    await notify(
+      post.authorId,
+      "DIRECT",
+      `${user.nickname} 给你发了一条私密回复`,
+      content.length > 50 ? content.slice(0, 50) + "…" : content,
+      `/posts/${postId}`
+    );
+  }
+
+  fail(`/posts/${postId}`, "", { notice: "回复成功" });
+}
+
+export async function deleteComment(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const commentId = field(formData, "commentId");
+
+  const comment = await prisma.comment.findUnique({
+    where: { id: commentId },
+    select: { postId: true, authorId: true },
+  });
+  if (!comment) fail("/", "回复不存在");
+
+  // 回复作者自己 或 管理员可以删除
+  if (comment.authorId !== user.id && !isAdmin(user)) {
+    fail("/", "回复不存在");
+  }
+
+  await prisma.comment.update({
+    where: { id: commentId },
+    data: { deletedAt: new Date() },
+  });
+
+  redirect(`/posts/${comment.postId}`);
 }

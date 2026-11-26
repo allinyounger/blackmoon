@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { changePassword, deletePost } from "@/app/actions";
+import { bindStudentNo, changePassword, deletePost } from "@/app/actions";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
@@ -17,6 +17,8 @@ export default async function MePage({
     orderBy: { createdAt: "desc" },
   });
 
+  const needBind = user.authLevel === "INVITE" && !user.studentNo;
+
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">我的</h1>
@@ -33,7 +35,19 @@ export default async function MePage({
       )}
 
       <section className="card space-y-1 text-sm">
-        <div className="text-base font-medium">{user.nickname}</div>
+        <div className="text-base font-medium">
+          {user.nickname}
+          {user.role === "SUPER_ADMIN" && (
+            <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700">
+              超级管理员
+            </span>
+          )}
+          {user.role === "ADMIN" && (
+            <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-700">
+              管理员
+            </span>
+          )}
+        </div>
         <div className="text-slate-500">
           {user.authLevel === "STUDENT" ? (
             <>
@@ -44,10 +58,38 @@ export default async function MePage({
               {user.classNo !== null ? ` · ${user.classNo}班` : ""}
             </>
           ) : (
-            <span className="text-amber-600">邀请码账号（尚未绑定学号）</span>
+            <span className="text-amber-600">邀请码账号</span>
           )}
         </div>
       </section>
+
+      {needBind && (
+        <section className="card space-y-3">
+          <div>
+            <h2 className="font-medium">绑定学号</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              发帖子前需要先绑定你的学号。绑定后身份就与你的学校绑定。
+            </p>
+          </div>
+          <form action={bindStudentNo} className="space-y-3">
+            <div>
+              <input
+                name="studentNo"
+                className="input"
+                inputMode="numeric"
+                placeholder="12 位数字学号"
+                required
+              />
+              <p className="mt-1 text-xs text-slate-400">
+                共 12 位：年份 4 位 + 学院 2 位 + 专业 2 位 + 班级 2 位 + 学号 2 位
+              </p>
+            </div>
+            <button type="submit" className="btn">
+              绑定学号
+            </button>
+          </form>
+        </section>
+      )}
 
       <section className="card space-y-3">
         <h2 className="font-medium">修改密码</h2>
@@ -93,9 +135,13 @@ export default async function MePage({
                   {post.title}
                 </Link>
                 <span className="shrink-0 text-xs text-slate-400">
-                  {post.activeUntil.getTime() <= Date.now()
-                    ? "已过期"
-                    : `有效至 ${post.activeUntil.toLocaleDateString("zh-CN")}`}
+                  {post.hiddenByAdmin ? (
+                    <span className="text-amber-600">已被管理员隐藏</span>
+                  ) : post.activeUntil.getTime() <= Date.now() ? (
+                    "已过期"
+                  ) : (
+                    `有效至 ${post.activeUntil.toLocaleDateString("zh-CN")}`
+                  )}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -105,6 +151,7 @@ export default async function MePage({
                   </span>
                 ))}
                 {post.visibleToId && <span className="chip">仅指定人可见</span>}
+                {post.hiddenByAdmin && <span className="chip">仅自己可见</span>}
               </div>
               <form action={deletePost}>
                 <input type="hidden" name="postId" value={post.id} />

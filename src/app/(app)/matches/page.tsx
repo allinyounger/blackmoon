@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { isAdmin, requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { sweepUserPosts } from "@/lib/matching";
 
 export default async function MatchesPage() {
   const user = await requireUser();
+  const isAdminUser = isAdmin(user);
   await sweepUserPosts(user.id);
 
   const [memberships, unread] = await Promise.all([
@@ -20,7 +21,9 @@ export default async function MatchesPage() {
                   select: {
                     id: true,
                     title: true,
+                    authorId: true,
                     author: { select: { nickname: true } },
+                    hiddenByAdmin: true,
                   },
                 },
               },
@@ -68,25 +71,38 @@ export default async function MatchesPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          {memberships.map(({ group }) => (
-            <Link
-              key={group.id}
-              href={`/matches/${group.id}`}
-              className="card block transition hover:border-slate-300"
-            >
-              <div className="flex items-center justify-between">
-                <span className="chip !bg-slate-900 !text-white">#{group.tag.name}</span>
-                <span className="text-xs text-slate-400">{group.members.length} 人</span>
-              </div>
-              <ul className="mt-2 space-y-1 text-sm text-slate-600">
-                {group.members.map((member) => (
-                  <li key={member.id}>
-                    {member.post.author.nickname}：{member.post.title}
-                  </li>
-                ))}
-              </ul>
-            </Link>
-          ))}
+          {memberships.map(({ group }) => {
+            // 过滤掉被管理员隐藏的、不是自己的帖子
+            const visibleMembers = group.members.filter((m) => {
+              if (!m.post.hiddenByAdmin) return true;
+              if (isAdminUser) return true;
+              if (m.post.authorId === user.id) return true;
+              return false;
+            });
+
+            return (
+              <Link
+                key={group.id}
+                href={`/matches/${group.id}`}
+                className="card block transition hover:border-slate-300"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="chip !bg-slate-900 !text-white">#{group.tag.name}</span>
+                  <span className="text-xs text-slate-400">{visibleMembers.length} 人可见</span>
+                </div>
+                <ul className="mt-2 space-y-1 text-sm text-slate-600">
+                  {visibleMembers.map((member) => (
+                    <li key={member.id}>
+                      {member.post.author.nickname}：{member.post.title}
+                      {member.post.hiddenByAdmin && (
+                        <span className="ml-1 chip bg-amber-100 text-amber-700">仅作者可见</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </Link>
+            );
+          })}
         </div>
       )}
     </div>

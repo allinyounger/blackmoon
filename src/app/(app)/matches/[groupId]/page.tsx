@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/auth";
+import { isAdmin, requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
 export default async function MatchDetailPage({
@@ -10,6 +10,7 @@ export default async function MatchDetailPage({
 }) {
   const { groupId } = await params;
   const user = await requireUser();
+  const isAdminUser = isAdmin(user);
 
   const membership = await prisma.matchGroupMember.findFirst({
     where: { groupId, userId: user.id },
@@ -24,7 +25,13 @@ export default async function MatchDetailPage({
       members: {
         include: {
           post: {
-            include: {
+            select: {
+              id: true,
+              title: true,
+              content: true,
+              contact: true,
+              hiddenByAdmin: true,
+              authorId: true,
               author: {
                 select: {
                   nickname: true,
@@ -43,6 +50,14 @@ export default async function MatchDetailPage({
 
   if (!group) notFound();
 
+  // 过滤：被隐藏的帖子仅作者自己或管理员可见
+  const visibleMembers = group.members.filter((m) => {
+    if (!m.post.hiddenByAdmin) return true;
+    if (isAdminUser) return true;
+    if (m.post.authorId === user.id) return true;
+    return false;
+  });
+
   return (
     <div className="space-y-4">
       <Link href="/matches" className="text-sm text-slate-500 hover:text-slate-700">
@@ -51,17 +66,20 @@ export default async function MatchDetailPage({
 
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">#{group.tag.name}</h1>
-        <span className="text-xs text-slate-400">{group.members.length} 人</span>
+        <span className="text-xs text-slate-400">{visibleMembers.length} 人可见</span>
       </div>
 
       <div className="space-y-3">
-        {group.members.map((member) => {
+        {visibleMembers.map((member) => {
           const author = member.post.author;
           return (
             <article key={member.id} className="card space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <h2 className="font-medium">{member.post.title}</h2>
                 {member.userId === user.id && <span className="chip">我</span>}
+                {member.post.hiddenByAdmin && (
+                  <span className="chip bg-amber-100 text-amber-700">被管理员隐藏</span>
+                )}
               </div>
               <div className="text-xs text-slate-400">
                 {author.nickname}

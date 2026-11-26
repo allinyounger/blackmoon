@@ -71,8 +71,22 @@ export async function requireUser() {
   return user;
 }
 
+export function isAdmin(user: { role: string }): boolean {
+  return user.role === "ADMIN" || user.role === "SUPER_ADMIN";
+}
+
+export function isSuperAdmin(user: { role: string }): boolean {
+  return user.role === "SUPER_ADMIN";
+}
+
 export async function requireAdmin() {
   const user = await requireUser();
-  if (user.role !== "ADMIN") redirect("/");
+  if (!isAdmin(user)) redirect("/");
+  return user;
+}
+
+export async function requireSuperAdmin() {
+  const user = await requireUser();
+  if (!isSuperAdmin(user)) redirect("/");
   return user;
 }

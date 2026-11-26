@@ -169,20 +169,19 @@ async function createAdmin() {
       nicknameLower: nickname.toLowerCase(),
       passwordHash: await bcrypt.hash(password, 10),
       authLevel: "INVITE",
-      role: "ADMIN",
+      role: "SUPER_ADMIN",
     },
   });
-  console.log(`已创建管理员：${nickname}`);
+  console.log(`已创建超级管理员：${nickname}`);
 }
 
-async function setRole(role: "ADMIN" | "USER") {
+async function setRole(role: "ADMIN" | "USER" | "SUPER_ADMIN") {
   const nickname = arg("nickname");
   if (!nickname) throw new Error("缺少 --nickname");
   const user = await findUserByNickname(nickname);
   await prisma.user.update({ where: { id: user.id }, data: { role } });
-  console.log(
-    role === "ADMIN" ? `已设为管理员：${user.nickname}` : `已取消管理员：${user.nickname}`
-  );
+  const label = role === "SUPER_ADMIN" ? "超级管理员" : role === "ADMIN" ? "管理员" : "普通用户";
+  console.log(`已设为${label}：${user.nickname}`);
 }
 
 async function listColleges() {
@@ -260,6 +259,9 @@ async function main() {
     case "promote":
       await setRole("ADMIN");
       break;
+    case "super-promote":
+      await setRole("SUPER_ADMIN");
+      break;
     case "create-admin":
       await createAdmin();
       break;
@@ -285,8 +287,9 @@ async function main() {
           "  npm run admin -- bind --nickname 张三 --studentNo 2023010101",
           "  npm run admin -- unbind --studentNo 2023010101",
           "  npm run admin -- reset-password --nickname 张三 --password 新密码",
-          "  npm run admin -- create-admin --nickname admin --password 至少8位   # 首次初始化",
-          "  npm run admin -- promote --nickname 张三      # 设为管理员",
+          "  npm run admin -- create-admin --nickname admin --password 至少8位   # 首次初始化，创建超级管理员",
+          "  npm run admin -- promote --nickname 张三      # 设为普通管理员",
+          "  npm run admin -- super-promote --nickname 张三  # 设为超级管理员",
           "  npm run admin -- demote --nickname 张三       # 取消管理员",
           "  npm run admin -- colleges",
           "  npm run admin -- tags",

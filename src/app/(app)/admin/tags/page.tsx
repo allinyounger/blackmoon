@@ -1,11 +1,17 @@
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { isAdmin, isSuperAdmin, requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
   addTag,
+  adminDeletePost,
+  adminHidePost,
+  adminShowPost,
   approveTagRequest,
+  createInvites,
   deleteTag,
   rejectTagRequest,
+  revokeInvite,
+  setUserRole,
   toggleTag,
   updateTag,
 } from "../actions";
@@ -15,10 +21,12 @@ export default async function AdminTagsPage({
 }: {
   searchParams: Promise<{ error?: string; notice?: string }>;
 }) {
-  await requireAdmin();
+  const me = await requireAdmin();
   const { error, notice } = await searchParams;
+  const isSuper = isSuperAdmin(me);
+  const isAnyAdmin = isAdmin(me);
 
-  const [pending, tags] = await Promise.all([
+  const [pending, tags, admins, invites] = await Promise.all([
     prisma.tagRequest.findMany({
       where: { status: "PENDING" },
       include: { user: { select: { nickname: true } } },
@@ -27,6 +35,15 @@ export default async function AdminTagsPage({
     prisma.tag.findMany({
       include: { _count: { select: { posts: true } } },
       orderBy: [{ isActive: "desc" }, { category: "asc" }, { name: "asc" }],
+    }),
+    prisma.user.findMany({
+      where: { role: { in: ["ADMIN", "SUPER_ADMIN"] } },
+      select: { nickname: true, role: true, createdAt: true },
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma.inviteCode.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 50,
     }),
   ]);
 
@@ -43,7 +60,7 @@ export default async function AdminTagsPage({
         <Link href="/admin/ids" className="text-slate-500 hover:text-slate-700">
           学号代码
         </Link>
-        <span className="font-medium text-slate-900">标签</span>
+        <span className="font-medium text-slate-900">标签 & 管理员</span>
       </div>
 
       {error && (
@@ -55,6 +72,207 @@ export default async function AdminTagsPage({
         <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
           {notice}
         </div>
+      )}
+
+      {/* 邀请码管理 */}
+      <section className="card space-y-3">
+        <h2 className="font-medium">邀请码管理</h2>
+        <p className="text-xs text-slate-500">
+          邀请码是用户注册的唯一凭证。可以批量生成、设置每个码能被几个人使用、以及过期时间。
+        </p>
+
+        <form action={createInvites} className="grid gap-2 sm:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">数量</label>
+            <input
+              name="count"
+              type="number"
+              className="input"
+              min={1}
+              max={50}
+              defaultValue={1}
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">每人码可用次数</label>
+            <input
+              name="uses"
+              type="number"
+              className="input"
+              min={1}
+              max={100}
+              defaultValue={1}
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">有效期（天，留空=永不过期）</label>
+            <input
+              name="days"
+              type="number"
+              className="input"
+              min={1}
+              max={365}
+              placeholder="不填=永久"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">备注</label>
+            <input name="note" className="input" placeholder="给2023级用" maxLength={30} />
+          </div>
+          <div className="sm:col-span-4">
+            <button type="submit" className="btn">
+              生成邀请码
+            </button>
+          </div>
+        </form>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-500">最近 50 个邀请码</span>
+            <span className="text-xs text-slate-400">共 {invites.length} 个</span>
+          </div>
+
+          {invites.length === 0 ? (
+            <div className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">
+              还没有邀请码，生成一个发给新同学吧
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-slate-200">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-xs text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-medium">邀请码</th>
+                    <th className="px-3 py-2 text-left font-medium">状态</th>
+                    <th className="px-3 py-2 text-left font-medium">使用</th>
+                    <th className="px-3 py-2 text-left font-medium">备注</th>
+                    <th className="px-3 py-2 text-left font-medium">过期</th>
+                    <th className="px-3 py-2" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {invites.map((inv) => {
+                    const isExpired = inv.expiresAt && inv.expiresAt.getTime() < Date.now();
+                    const isUsedUp = inv.usedCount >= inv.maxUses;
+                    const status = isExpired
+                      ? { label: "已过期", cls: "text-slate-400" }
+                      : isUsedUp
+                        ? { label: "已用完", cls: "text-slate-400" }
+                        : { label: "可用", cls: "text-green-600" };
+
+                    return (
+                      <tr key={inv.id} className="hover:bg-slate-50">
+                        <td className="px-3 py-2 font-mono font-medium">{inv.code}</td>
+                        <td className={`px-3 py-2 text-xs ${status.cls}`}>{status.label}</td>
+                        <td className="px-3 py-2 text-xs text-slate-500">
+                          {inv.usedCount}/{inv.maxUses}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-slate-500">
+                          {inv.note || "—"}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-slate-400">
+                          {inv.expiresAt
+                            ? inv.expiresAt.toLocaleDateString("zh-CN")
+                            : "永不过期"}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <form action={revokeInvite}>
+                            <input type="hidden" name="code" value={inv.code} />
+                            <button
+                              type="submit"
+                              className="text-xs text-red-500 hover:text-red-600"
+                              title="撤销此邀请码"
+                            >
+                              撤销
+                            </button>
+                          </form>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 超级管理员：设置管理员 */}
+      {isSuper && (
+        <section className="card space-y-3">
+          <h2 className="font-medium">设置管理员</h2>
+
+          <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            你是超级管理员，可以把任何用户升级为管理员，或取消其他人的管理员身份。
+            管理员和超级管理员权限基本一致，唯一差别是管理员不能设置其他管理员。
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-xs text-slate-500">当前管理员（{admins.length}）</div>
+            <div className="flex flex-wrap gap-2">
+              {admins.map((a) => (
+                <span
+                  key={a.nickname}
+                  className={`chip ${
+                    a.role === "SUPER_ADMIN" ? "!bg-amber-100 !text-amber-700" : ""
+                  }`}
+                >
+                  {a.nickname}
+                  {a.role === "SUPER_ADMIN" ? " 超级" : ""}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <form action={setUserRole} className="flex flex-wrap gap-2">
+            <input
+              name="nickname"
+              className="input flex-1"
+              placeholder="用户昵称"
+              required
+            />
+            <select name="role" className="input w-32" defaultValue="ADMIN">
+              <option value="ADMIN">设为管理员</option>
+              <option value="SUPER_ADMIN">设为超级管理员</option>
+              <option value="USER">取消管理员</option>
+            </select>
+            <button type="submit" className="btn">
+              保存
+            </button>
+          </form>
+        </section>
+      )}
+
+      {/* 管理员帖子操作区 */}
+      {isAnyAdmin && (
+        <section className="card space-y-3">
+          <h2 className="font-medium">帖子管理</h2>
+          <p className="text-xs text-slate-500">
+            输入帖子 ID 可以对帖子执行强制操作。帖子 ID 就是帖子详情页 URL 里 <code className="rounded bg-slate-100 px-1">/posts/</code> 后面那段。
+          </p>
+
+          <div className="grid gap-2 sm:grid-cols-3">
+            <form action={adminHidePost} className="flex gap-2">
+              <input name="postId" className="input flex-1" placeholder="帖子 ID" required />
+              <button type="submit" className="btn-outline shrink-0 text-amber-700 border-amber-300">
+                隐藏
+              </button>
+            </form>
+            <form action={adminShowPost} className="flex gap-2">
+              <input name="postId" className="input flex-1" placeholder="帖子 ID" required />
+              <button type="submit" className="btn-outline shrink-0 text-green-700 border-green-300">
+                恢复
+              </button>
+            </form>
+            <form action={adminDeletePost} className="flex gap-2">
+              <input name="postId" className="input flex-1" placeholder="帖子 ID" required />
+              <button type="submit" className="btn-outline shrink-0 text-red-600 border-red-300">
+                删除
+              </button>
+            </form>
+          </div>
+        </section>
       )}
 
       <form action={addTag} className="card space-y-2">
