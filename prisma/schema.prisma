@@ -1,0 +1,164 @@
+// 校内论坛 —— 超轻量 MVP 数据模型
+// 注意：SQLite + Prisma 不支持 enum，状态统一用 String 约束
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(cuid())
+  studentNo     String?  @unique
+  authLevel     String   @default("STUDENT") // STUDENT | INVITE
+  role          String   @default("USER") // USER | ADMIN
+  nickname      String
+  nicknameLower String   @unique
+  passwordHash  String
+  enrollYear    Int?
+  collegeCode   String?
+  collegeName   String?
+  majorCode     String?
+  majorName     String?
+  classNo       Int?
+  serialNo      Int?
+  status        String   @default("ACTIVE") // ACTIVE | BANNED
+  createdAt     DateTime @default(now())
+
+  posts         Post[]             @relation("PostAuthor")
+  visiblePosts  Post[]             @relation("PostVisibleTo")
+  groupMembers  MatchGroupMember[]
+  notifications Notification[]
+  tagRequests   TagRequest[]
+}
+
+model InviteCode {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  note      String?
+  maxUses   Int       @default(1)
+  usedCount Int       @default(0)
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model Tag {
+  id              String  @id @default(cuid())
+  name            String  @unique
+  slug            String  @unique
+  category        String?
+  isActive        Boolean @default(true)
+  matchWindowDays Int     @default(7)
+  maxGroupSize    Int     @default(8)
+  cooldownDays    Int     @default(3)
+
+  posts  PostTag[]
+  groups MatchGroup[]
+}
+
+// 用户提交的新标签申请，管理员审批通过后生成 Tag
+model TagRequest {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  name      String
+  category  String?
+  reason    String?
+  status    String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  createdAt DateTime  @default(now())
+  handledAt DateTime?
+
+  @@index([status, createdAt])
+}
+
+model Post {
+  id          String    @id @default(cuid())
+  authorId    String
+  author      User      @relation("PostAuthor", fields: [authorId], references: [id])
+  title       String
+  content     String
+  contact     String?
+  visibleToId String?
+  visibleTo   User?     @relation("PostVisibleTo", fields: [visibleToId], references: [id])
+  activeUntil DateTime
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  tags    PostTag[]
+  members MatchGroupMember[]
+
+  @@index([authorId])
+  @@index([createdAt])
+}
+
+model PostTag {
+  postId String
+  tagId  String
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag    Tag  @relation(fields: [tagId], references: [id])
+
+  @@id([postId, tagId])
+  @@index([tagId])
+}
+
+model MatchGroup {
+  id        String   @id @default(cuid())
+  tagId     String
+  tag       Tag      @relation(fields: [tagId], references: [id])
+  createdAt DateTime @default(now())
+
+  members MatchGroupMember[]
+
+  @@index([tagId, createdAt])
+}
+
+model MatchGroupMember {
+  id             String    @id @default(cuid())
+  groupId        String
+  group          MatchGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  postId         String
+  post           Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User      @relation(fields: [userId], references: [id])
+  joinedAt       DateTime  @default(now())
+  lastNotifiedAt DateTime?
+
+  @@unique([groupId, postId])
+  @@unique([groupId, userId])
+  @@index([postId])
+  @@index([userId])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  type      String // MATCH | DIRECT | SYSTEM
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+}
+
+// 管理员维护的学院 / 专业代码表，用于校验学号
+model College {
+  code      String   @id // 2 位，如 "25"
+  name      String
+  createdAt DateTime @default(now())
+  majors    Major[]
+}
+
+model Major {
+  code        String  // 2 位，如 "36"
+  collegeCode String
+  name        String
+  college     College @relation(fields: [collegeCode], references: [code], onDelete: Cascade)
+
+  @@id([collegeCode, code])
+}
