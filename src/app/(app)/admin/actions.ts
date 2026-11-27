@@ -1,10 +1,12 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { requireAdmin, requireSuperAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { notify } from "@/lib/notify";
 import { createTag, normalizeTagName } from "@/lib/tags";
+import { nicknameSchema } from "@/lib/validators";
 
 function back(path: string, message: string, extra?: Record<string, string>): never {
   const params = new URLSearchParams(extra);
@@ -471,5 +473,205 @@ export async function revokeInvite(formData: FormData): Promise<void> {
 
   await prisma.inviteCode.deleteMany({ where: { code } });
   back("/admin/tags", "", { notice: `已撤销邀请码 ${code}` });
+}
+
+// ===== 公告管理（仅超级管理员） =====
+
+const ANNOUNCEMENT_PATH = "/admin/announcements";
+const ANNOUNCEMENT_MAX_LENGTH = 500;
+const ANNOUNCEMENT_MAX_COUNT = 20;
+
+export async function createAnnouncement(formData: FormData): Promise<void> {
+  await requireSuperAdmin();
+  const content = text(formData, "content");
+
+  if (!content) back(ANNOUNCEMENT_PATH, "公告内容不能为空");
+  if (content.length > ANNOUNCEMENT_MAX_LENGTH) {
+    back(ANNOUNCEMENT_PATH, `公告最多 ${ANNOUNCEMENT_MAX_LENGTH} 字`);
+  }
+
+  const count = await prisma.announcement.count();
+  if (count >= ANNOUNCEMENT_MAX_COUNT) {
+    back(ANNOUNCEMENT_PATH, `公告最多 ${ANNOUNCEMENT_MAX_COUNT} 条，请先删除不用的公告`);
+  }
+
+  await prisma.announcement.create({ data: { content } });
+  revalidatePath("/");
+  back(ANNOUNCEMENT_PATH, "", { notice: "公告已发布" });
+}
+
+export async function updateAnnouncement(formData: FormData): Promise<void> {
+  await requireSuperAdmin();
+  const id = text(formData, "id");
+  const content = text(formData, "content");
+
+  if (!id) back(ANNOUNCEMENT_PATH, "缺少公告");
+  if (!content) back(ANNOUNCEMENT_PATH, "公告内容不能为空");
+  if (content.length > ANNOUNCEMENT_MAX_LENGTH) {
+    back(ANNOUNCEMENT_PATH, `公告最多 ${ANNOUNCEMENT_MAX_LENGTH} 字`);
+  }
+
+  const existing = await prisma.announcement.findUnique({
+    where: { id },
+    select: { id: true },
+  });
+  if (!existing) back(ANNOUNCEMENT_PATH, "公告不存在");
+
+  await prisma.announcement.update({ where: { id }, data: { content } });
+  revalidatePath("/");
+  back(ANNOUNCEMENT_PATH, "", { notice: "公告已更新" });
+}
+
+export async function toggleAnnouncement(formData: FormData): Promise<void> {
+  await requireSuperAdmin();
+  const id = text(formData, "id");
+  if (!id) back(ANNOUNCEMENT_PATH, "缺少公告");
+
+  const announcement = await prisma.announcement.findUnique({
+    where: { id },
+    select: { isActive: true },
+  });
+  if (!announcement) back(ANNOUNCEMENT_PATH, "公告不存在");
+
+  await prisma.announcement.update({
+    where: { id },
+    data: { isActive: !announcement.isActive },
+  });
+  revalidatePath("/");
+  back(ANNOUNCEMENT_PATH, "", {
+    notice: `公告已${announcement.isActive ? "下线" : "上线"}`,
+  });
+}
+
+export async function deleteAnnouncement(formData: FormData): Promise<void> {
+  await requireSuperAdmin();
+  const id = text(formData, "id");
+  if (!id) back(ANNOUNCEMENT_PATH, "缺少公告");
+
+  await prisma.announcement.deleteMany({ where: { id } });
+  revalidatePath("/");
+  back(ANNOUNCEMENT_PATH, "", { notice: "公告已删除" });
+}
+
+// ===== 用户管理（仅超级管理员） =====
+
+const USERS_PATH = "/admin/users";
+
+// 取目标用户并校验：不能操作另一个超级管理员
+async function loadManageableUser(meId: string, userId: string) {
+  const target = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, nickname: true, role: true, status: true },
+  });
+  if (!target) back(USERS_PATH, "用户不存在");
+  if (target.role === "SUPER_ADMIN" && target.id !== meId) {
+    back(USERS_PATH, "不能操作其他超级管理员");
+  }
+  return target;
+}
+
+export async function adminUpdateUserNickname(formData: FormData): Promise<void> {
+  const me = await requireSuperAdmin();
+  const userId = text(formData, "userId");
+  const nickname = text(formData, "nickname");
+
+  const parsed = nicknameSchema.safeParse(nickname);
+  if (!parsed.success) back(USERS_PATH, parsed.error.issues[0].message);
+
+  const target = await loadManageableUser(me.id, userId);
+  const lower = parsed.data.toLowerCase();
+
+  const conflict = await prisma.user.findUnique({
+    where: { nicknameLower: lower },
+    select: { id: true },
+  });
+  if (conflict && conflict.id !== target.id) {
+    back(USERS_PATH, "该昵称已被使用");
+  }
+
+  await prisma.user.update({
+    where: { id: target.id },
+    data: { nickname: parsed.data, nicknameLower: lower },
+  });
+  back(USERS_PATH, "", { notice: `已将昵称改为「${parsed.data}」` });
+}
+
+export async function adminSetUserRole(formData: FormData): Promise<void> {
+  const me = await requireSuperAdmin();
+  const userId = text(formData, "userId");
+  const role = text(formData, "role");
+
+  if (!["USER", "ADMIN", "SUPER_ADMIN"].includes(role)) {
+    back(USERS_PATH, "角色值不合法");
+  }
+
+  const target = await loadManageableUser(me.id, userId);
+  // 不能取消自己的超级管理员身份，避免把自己锁在门外
+  if (target.id === me.id && role !== "SUPER_ADMIN") {
+    back(USERS_PATH, "不能取消自己的超级管理员身份");
+  }
+
+  await prisma.user.update({ where: { id: target.id }, data: { role } });
+  const label = role === "SUPER_ADMIN" ? "超级管理员" : role === "ADMIN" ? "管理员" : "普通用户";
+  back(USERS_PATH, "", { notice: `已将「${target.nickname}」设为 ${label}` });
+}
+
+export async function adminSetUserStatus(formData: FormData): Promise<void> {
+  const me = await requireSuperAdmin();
+  const userId = text(formData, "userId");
+  const status = text(formData, "status");
+
+  if (!["ACTIVE", "BANNED"].includes(status)) {
+    back(USERS_PATH, "状态值不合法");
+  }
+
+  const target = await loadManageableUser(me.id, userId);
+  if (target.id === me.id) {
+    back(USERS_PATH, "不能封禁/解封自己");
+  }
+
+  await prisma.user.update({ where: { id: target.id }, data: { status } });
+
+  if (status === "BANNED") {
+    await notify(
+      target.id,
+      "SYSTEM",
+      "账号已被封禁",
+      "如有疑问请联系超级管理员。",
+      "/"
+    );
+  }
+  back(USERS_PATH, "", {
+    notice: status === "BANNED" ? `已封禁「${target.nickname}」` : `已解封「${target.nickname}」`,
+  });
+}
+
+// 超级管理员手动调整用户序号（论坛内唯一 ID）
+export async function adminSetUserSerialNo(formData: FormData): Promise<void> {
+  const me = await requireSuperAdmin();
+  const userId = text(formData, "userId");
+  const raw = text(formData, "serialNo");
+  const serialNo = Number(raw);
+
+  if (!userId) back(USERS_PATH, "缺少用户");
+  if (!raw || !Number.isInteger(serialNo) || serialNo < 1) {
+    back(USERS_PATH, "序号必须是正整数");
+  }
+
+  const target = await loadManageableUser(me.id, userId);
+
+  const conflict = await prisma.user.findUnique({
+    where: { serialNo },
+    select: { id: true },
+  });
+  if (conflict && conflict.id !== target.id) {
+    back(USERS_PATH, `序号 #${serialNo} 已被其他用户占用`);
+  }
+
+  await prisma.user.update({
+    where: { id: target.id },
+    data: { serialNo },
+  });
+  back(USERS_PATH, "", { notice: `已将「${target.nickname}」的序号改为 #${serialNo}` });
 }
 

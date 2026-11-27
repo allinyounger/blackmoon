@@ -1,6 +1,7 @@
-import Link from "next/link";
 import { isAdmin, isSuperAdmin, requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { AdminTabs } from "@/components/AdminTabs";
+import { CopyButton } from "@/components/CopyButton";
 import {
   addTag,
   adminDeletePost,
@@ -47,6 +48,14 @@ export default async function AdminTagsPage({
     }),
   ]);
 
+  // 可用邀请码：未过期且未用完，用于「一键复制全部」
+  const availableInviteCodes = invites
+    .filter((inv) => {
+      const expired = inv.expiresAt && inv.expiresAt.getTime() < Date.now();
+      return !expired && inv.usedCount < inv.maxUses;
+    })
+    .map((inv) => inv.code);
+
   return (
     <div className="space-y-4">
       <div>
@@ -56,12 +65,7 @@ export default async function AdminTagsPage({
         </p>
       </div>
 
-      <div className="flex gap-4 text-sm">
-        <Link href="/admin/ids" className="text-slate-500 hover:text-slate-700">
-          学号代码
-        </Link>
-        <span className="font-medium text-slate-900">标签 & 管理员</span>
-      </div>
+      <AdminTabs current="tags" isSuper={isSuper} />
 
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
@@ -131,7 +135,16 @@ export default async function AdminTagsPage({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-500">最近 50 个邀请码</span>
-            <span className="text-xs text-slate-400">共 {invites.length} 个</span>
+            <div className="flex items-center gap-3">
+              <CopyButton
+                text={availableInviteCodes.join("\n")}
+                label="复制全部可用码"
+                copiedLabel="已复制全部"
+                disabled={availableInviteCodes.length === 0}
+                className="text-xs text-slate-500 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+              />
+              <span className="text-xs text-slate-400">共 {invites.length} 个</span>
+            </div>
           </div>
 
           {invites.length === 0 ? (
@@ -177,16 +190,24 @@ export default async function AdminTagsPage({
                             : "永不过期"}
                         </td>
                         <td className="px-3 py-2 text-right">
-                          <form action={revokeInvite}>
-                            <input type="hidden" name="code" value={inv.code} />
-                            <button
-                              type="submit"
-                              className="text-xs text-red-500 hover:text-red-600"
-                              title="撤销此邀请码"
-                            >
-                              撤销
-                            </button>
-                          </form>
+                          <div className="flex items-center justify-end gap-3">
+                            <CopyButton
+                              text={inv.code}
+                              label="复制"
+                              copiedLabel="已复制"
+                              className="text-xs text-slate-500 hover:text-slate-900"
+                            />
+                            <form action={revokeInvite}>
+                              <input type="hidden" name="code" value={inv.code} />
+                              <button
+                                type="submit"
+                                className="text-xs text-red-500 hover:text-red-600"
+                                title="撤销此邀请码"
+                              >
+                                撤销
+                              </button>
+                            </form>
+                          </div>
                         </td>
                       </tr>
                     );

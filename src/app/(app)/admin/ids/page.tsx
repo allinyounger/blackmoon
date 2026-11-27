@@ -1,6 +1,6 @@
-import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { isSuperAdmin, requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { AdminTabs } from "@/components/AdminTabs";
 import {
   addCollege,
   addMajor,
@@ -16,7 +16,7 @@ export default async function AdminIdsPage({
 }: {
   searchParams: Promise<{ error?: string; notice?: string }>;
 }) {
-  await requireAdmin();
+  const me = await requireAdmin();
   const { error, notice } = await searchParams;
 
   const colleges = await prisma.college.findMany({
@@ -35,15 +35,7 @@ export default async function AdminIdsPage({
         </p>
       </div>
 
-      <div className="flex gap-4 text-sm">
-        <span className="font-medium text-slate-900">学号代码</span>
-        <Link href="/admin/tags" className="text-slate-500 hover:text-slate-700">
-          标签
-        </Link>
-        <Link href="/admin/tags#invites" className="text-slate-500 hover:text-slate-700">
-          邀请码
-        </Link>
-      </div>
+      <AdminTabs current="ids" isSuper={isSuperAdmin(me)} />
 
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
