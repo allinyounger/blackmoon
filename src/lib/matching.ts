@@ -37,11 +37,12 @@ async function matchForTag(post: Post, tag: Tag): Promise<void> {
   const windowStart = new Date(now - tag.matchWindowDays * DAY_MS);
   const cooldownStart = new Date(now - tag.cooldownDays * DAY_MS);
 
-  // 与该用户在冷却期内同组过的其他人
+  // 与该用户在同一标签下、冷却期内同组过的其他人
   const recentMembers = await prisma.matchGroupMember.findMany({
     where: {
       userId: { not: post.authorId },
       group: {
+        tagId: tag.id,
         createdAt: { gte: cooldownStart },
         members: { some: { userId: post.authorId } },
       },
