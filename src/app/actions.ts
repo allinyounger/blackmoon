@@ -11,6 +11,7 @@ import {
   verifyPassword,
 } from "@/lib/auth";
 import {
+  commentContentSchema,
   inviteCodeSchema,
   nicknameSchema,
   passwordSchema,
@@ -42,6 +43,32 @@ async function nicknameTaken(nickname: string): Promise<boolean> {
   return Boolean(found);
 }
 
+// 生成下一个管理员可见的帖子序号（PostSequence 单行表，原子递增）
+async function nextSerialNo(): Promise<number> {
+  const seq = await prisma.$transaction(async (tx) => {
+    return tx.postSequence.upsert({
+      where: { id: 1 },
+      update: { value: { increment: 1 } },
+      create: { id: 1, value: 1 },
+      select: { value: true },
+    });
+  });
+  return seq.value;
+}
+
+// 生成下一个用户序号（UserSequence 单行表，原子递增，全局唯一）
+async function nextUserSerialNo(): Promise<number> {
+  const seq = await prisma.$transaction(async (tx) => {
+    return tx.userSequence.upsert({
+      where: { id: 1 },
+      update: { value: { increment: 1 } },
+      create: { id: 1, value: 1 },
+      select: { value: true },
+    });
+  });
+  return seq.value;
+}
+
 export async function registerInvite(formData: FormData): Promise<void> {
   const nickname = field(formData, "nickname");
   const password = field(formData, "password");
@@ -69,6 +96,8 @@ export async function registerInvite(formData: FormData): Promise<void> {
     fail("/register", "该昵称已被使用");
   }
 
+  const serialNo = await nextUserSerialNo();
+
   const user = await prisma.$transaction(async (tx) => {
     const created = await tx.user.create({
       data: {
@@ -76,6 +105,7 @@ export async function registerInvite(formData: FormData): Promise<void> {
         nickname: nickname.trim(),
         nicknameLower: nickname.trim().toLowerCase(),
         passwordHash: await hashPassword(password),
+        serialNo,
       },
       select: { id: true },
     });
@@ -221,8 +251,10 @@ export async function createPost(formData: FormData): Promise<void> {
     visibleToId = recipient.id;
   }
 
+  const serialNo = await nextSerialNo();
   const post = await prisma.post.create({
     data: {
+      serialNo,
       authorId: user.id,
       title: parsed.data.title,
       content: parsed.data.content,
@@ -257,11 +289,11 @@ export async function deletePost(formData: FormData): Promise<void> {
     where: { id: postId },
     select: { authorId: true },
   });
-  if (!post) fail("/me", "帖子不存在");
+  if (!post) fail("/", "帖子不存在");
 
   // 作者自己 或 管理员（包括超级管理员）可以删除
   if (post.authorId !== user.id && !isAdmin(user)) {
-    fail("/me", "帖子不存在");
+    fail("/", "帖子不存在");
   }
 
   await prisma.post.update({
@@ -269,7 +301,105 @@ export async function deletePost(formData: FormData): Promise<void> {
     data: { deletedAt: new Date() },
   });
 
-  redirect("/me");
+  redirect("/");
+}
+
+// 修改自己的帖子（标题/正文/联系方式/标签），不重新匹配
+export async function updatePost(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const postId = field(formData, "postId");
+  const tagIds = Array.from(new Set(formData.getAll("tags").map(String).filter(Boolean)));
+  const contact = field(formData, "contact").trim();
+
+  const parsed = postSchema.safeParse({
+    title: field(formData, "title"),
+    content: field(formData, "content"),
+    contact,
+    days: "7", // 编辑不改有效期，给个占位通过校验
+    tags: tagIds,
+  });
+  if (!parsed.success) {
+    fail(`/posts/${postId}/edit`, parsed.error.issues[0].message);
+  }
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { authorId: true, deletedAt: true },
+  });
+  if (!post || post.deletedAt) fail("/", "帖子不存在");
+  if (post.authorId !== user.id) fail("/", "只能修改自己的帖子");
+
+  const tags = await prisma.tag.findMany({
+    where: { id: { in: tagIds }, isActive: true },
+    select: { id: true },
+  });
+  if (tags.length !== tagIds.length) {
+    fail(`/posts/${postId}/edit`, "标签不存在或已停用");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.post.update({
+      where: { id: postId },
+      data: {
+        title: parsed.data.title,
+        content: parsed.data.content,
+        contact: contact || null,
+      },
+    });
+    await tx.postTag.deleteMany({ where: { postId } });
+    if (tags.length > 0) {
+      await tx.postTag.createMany({
+        data: tags.map((tag) => ({ postId, tagId: tag.id })),
+      });
+    }
+  });
+
+  fail(`/posts/${postId}`, "", { notice: "修改已保存" });
+}
+
+// 重新推送：续期 7 天 + 重新跑匹配，给新匹配到的人发通知
+export async function repushPost(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const postId = field(formData, "postId");
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { authorId: true, deletedAt: true, visibleToId: true, activeUntil: true },
+  });
+  if (!post || post.deletedAt) fail("/", "帖子不存在");
+  if (post.authorId !== user.id) fail("/", "只能重新推送自己的帖子");
+  if (post.visibleToId) fail("/", "指定人可见的帖子不参与匹配，无需推送");
+
+  const extendedUntil = new Date(Date.now() + 7 * DAY_MS);
+  await prisma.post.update({
+    where: { id: postId },
+    data: { activeUntil: extendedUntil },
+  });
+
+  await matchPost(postId);
+
+  fail("/", "", { notice: "已重新推送，正在为你匹配新的同学" });
+}
+
+// 把匹配到的别人的帖子从自己的列表里移除（不影响对方和原帖）
+export async function dismissMatchedPost(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const postId = field(formData, "postId");
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { authorId: true, deletedAt: true },
+  });
+  if (!post || post.deletedAt) fail("/", "帖子不存在");
+  if (post.authorId === user.id) fail("/", "不能移除自己的帖子");
+
+  await prisma.dismissedPost.upsert({
+    where: { userId_postId: { userId: user.id, postId } },
+    update: {},
+    create: { userId: user.id, postId },
+  });
+
+  fail("/", "", { notice: "已从匹配列表移除" });
 }
 
 // 管理员：强制隐藏帖子（仅作者自己可见）
@@ -360,17 +490,32 @@ export async function markAllRead(): Promise<void> {
 export async function createComment(formData: FormData): Promise<void> {
   const user = await requireUser();
   const postId = field(formData, "postId");
-  const content = field(formData, "content").trim();
+  let content = field(formData, "content").trim();
   const onlyAuthorRaw = field(formData, "onlyAuthorVisible");
 
-  if (!content) fail(`/posts/${postId}`, "回复内容不能为空");
-  if (content.length > 500) fail(`/posts/${postId}`, "回复最多 500 字");
+  const parsed = commentContentSchema.safeParse(content);
+  if (!parsed.success) fail(`/posts/${postId}`, parsed.error.issues[0].message);
+  content = parsed.data;
 
   const post = await prisma.post.findUnique({
     where: { id: postId, deletedAt: null },
     select: { id: true, authorId: true, title: true },
   });
   if (!post) fail("/", "帖子不存在");
+
+  // 两人 20 轮上限：当前用户与楼主之间的对话（未删除回复）达到 20 条则禁止再回复
+  if (user.id !== post.authorId) {
+    const pairCount = await prisma.comment.count({
+      where: {
+        postId,
+        deletedAt: null,
+        authorId: { in: [user.id, post.authorId] },
+      },
+    });
+    if (pairCount >= 20) {
+      fail(`/posts/${postId}`, "你和楼主的对话已达 20 轮上限");
+    }
+  }
 
   const onlyAuthorVisible = onlyAuthorRaw === "on";
 
