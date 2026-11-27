@@ -1,7 +1,5 @@
-import Link from "next/link";
-import { bindStudentNo, changePassword, deletePost } from "@/app/actions";
+import { bindStudentNo, changePassword } from "@/app/actions";
 import { requireUser } from "@/lib/auth";
-import { prisma } from "@/lib/db";
 
 export default async function MePage({
   searchParams,
@@ -11,26 +9,26 @@ export default async function MePage({
   const { error, notice } = await searchParams;
   const user = await requireUser();
 
-  const posts = await prisma.post.findMany({
-    where: { authorId: user.id, deletedAt: null },
-    include: { tags: { include: { tag: true } } },
-    orderBy: { createdAt: "desc" },
-  });
-
-  const isAdminUser = user.role === "ADMIN" || user.role === "SUPER_ADMIN";
-  const needBind = !isAdminUser && user.authLevel === "INVITE" && !user.studentNo;
+  const isAdminRole = user.role === "ADMIN" || user.role === "SUPER_ADMIN";
+  const needBind = !isAdminRole && user.authLevel === "INVITE" && !user.studentNo;
 
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">我的</h1>
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+        <div
+          role="alert"
+          className="animate-fade-in rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600"
+        >
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div
+          role="status"
+          className="animate-fade-in rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700"
+        >
           {notice}
         </div>
       )}
@@ -68,19 +66,10 @@ export default async function MePage({
         <section className="card space-y-3">
           <div>
             <h2 className="font-medium">绑定学号</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              发帖前需要先填学号，方便同学认出你。
-            </p>
+            <p className="mt-1 text-xs text-slate-500">发帖前需要先填学号，方便同学认出你。</p>
           </div>
           <form action={bindStudentNo} className="space-y-3">
-            <div>
-              <input
-                name="studentNo"
-                className="input"
-                placeholder="填写你的学号"
-                required
-              />
-            </div>
+            <input name="studentNo" className="input" placeholder="填写你的学号" required />
             <button type="submit" className="btn">
               绑定学号
             </button>
@@ -112,53 +101,6 @@ export default async function MePage({
             保存
           </button>
         </form>
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h2 className="font-medium">我发布的帖子</h2>
-          <Link href="/posts/new" className="btn-outline">
-            发帖
-          </Link>
-        </div>
-
-        {posts.length === 0 ? (
-          <div className="card text-center text-sm text-slate-500">还没有发过帖子</div>
-        ) : (
-          posts.map((post) => (
-            <div key={post.id} className="card space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <Link href={`/posts/${post.id}`} className="font-medium hover:underline">
-                  {post.title}
-                </Link>
-                <span className="shrink-0 text-xs text-slate-400">
-                  {post.hiddenByAdmin ? (
-                    <span className="text-amber-600">已被管理员隐藏</span>
-                  ) : post.activeUntil.getTime() <= Date.now() ? (
-                    "已过期"
-                  ) : (
-                    `有效至 ${post.activeUntil.toLocaleDateString("zh-CN")}`
-                  )}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {post.tags.map(({ tag }) => (
-                  <span key={tag.id} className="chip">
-                    {tag.name}
-                  </span>
-                ))}
-                {post.visibleToId && <span className="chip">仅指定人可见</span>}
-                {post.hiddenByAdmin && <span className="chip">仅自己可见</span>}
-              </div>
-              <form action={deletePost}>
-                <input type="hidden" name="postId" value={post.id} />
-                <button type="submit" className="text-xs text-red-500 hover:text-red-600">
-                  删除
-                </button>
-              </form>
-            </div>
-          ))
-        )}
       </section>
     </div>
   );

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { createComment, deleteComment, deletePost } from "@/app/actions";
+import { deleteComment, deletePost } from "@/app/actions";
+import { ClearPostDraft } from "@/components/ClearPostDraft";
+import { ReplyBox } from "@/components/ReplyBox";
 import { isAdmin, requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
@@ -80,8 +82,15 @@ export default async function PostDetailPage({
     return false;
   });
 
+  // 两人 20 轮上限：当前用户与楼主之间的未删除回复数（楼主本人不受限）
+  const pairCommentCount = isAuthor
+    ? 0
+    : allComments.filter((c) => c.authorId === user.id || c.authorId === postAuthorId).length;
+  const replyCapReached = !isAuthor && pairCommentCount >= 20;
+
   return (
     <div className="space-y-4">
+      <ClearPostDraft />
       <Link href="/" className="text-sm text-slate-500 hover:text-slate-700">
         ← 返回
       </Link>
@@ -99,19 +108,26 @@ export default async function PostDetailPage({
 
       <article className="card space-y-3">
         <div className="flex flex-wrap items-center gap-2">
+          {isAdminUser && post.serialNo != null && (
+            <span className="chip !bg-slate-900 !text-white">#{post.serialNo}</span>
+          )}
           <h1 className="text-lg font-semibold">{post.title}</h1>
           {post.visibleToId && <span className="chip">仅指定人可见</span>}
           {post.hiddenByAdmin && <span className="chip bg-amber-100 text-amber-700">已被管理员隐藏</span>}
           {expired && <span className="chip">已过期</span>}
         </div>
 
-        <div className="text-xs text-slate-400">
-          {post.author.nickname}
-          {post.author.enrollYear ? ` · ${post.author.enrollYear}级` : ""}
-          {post.author.collegeName ? ` · ${post.author.collegeName}` : ""}
-          {post.author.majorName ? ` · ${post.author.majorName}` : ""}
-          {" · "}
-          {post.createdAt.toLocaleString("zh-CN")}
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-200 text-[11px] font-medium text-slate-600">
+            {post.author.nickname.slice(0, 1)}
+          </span>
+          <span className="font-medium text-slate-700">{post.author.nickname}</span>
+          <span className="text-slate-300">·</span>
+          {post.author.enrollYear ? <span>{post.author.enrollYear}级</span> : null}
+          {post.author.collegeName ? <span>{post.author.collegeName}</span> : null}
+          {post.author.majorName ? <span>{post.author.majorName}</span> : null}
+          <span className="text-slate-300">·</span>
+          <span>{post.createdAt.toLocaleString("zh-CN")}</span>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
@@ -138,41 +154,44 @@ export default async function PostDetailPage({
         )}
 
         {(isAuthor || isAdminUser) && (
-          <form action={deletePost}>
-            <input type="hidden" name="postId" value={post.id} />
-            <button type="submit" className="text-xs text-red-500 hover:text-red-600">
-              {isAuthor ? "删除我的帖子" : "管理员删除此帖"}
-            </button>
-          </form>
+          <div className="flex items-center gap-3 text-xs">
+            {isAuthor && (
+              <Link
+                href={`/posts/${post.id}/edit`}
+                className="tap text-slate-600 hover:text-slate-900"
+              >
+                修改帖子
+              </Link>
+            )}
+            <form action={deletePost}>
+              <input type="hidden" name="postId" value={post.id} />
+              <button type="submit" className="tap text-red-500 hover:text-red-600">
+                {isAuthor ? "删除我的帖子" : "管理员删除此帖"}
+              </button>
+            </form>
+          </div>
         )}
       </article>
 
       {/* 回复区 */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="font-medium">回复 {visibleComments.length > 0 ? `(${visibleComments.length})` : ""}</h2>
+          <h2 className="font-medium">
+            回复 {visibleComments.length > 0 ? `(${visibleComments.length})` : ""}
+          </h2>
+          {!isAuthor && (
+            <span className="text-xs text-slate-400">
+              你与楼主的对话 {pairCommentCount}/20
+            </span>
+          )}
         </div>
 
         {/* 回复表单 */}
-        <form action={createComment} className="card space-y-2">
-          <input type="hidden" name="postId" value={post.id} />
-          <textarea
-            name="content"
-            className="input min-h-[80px]"
-            placeholder="写个回复..."
-            maxLength={500}
-            required
-          />
-          <div className="flex items-center justify-between">
-            <label className="flex items-center gap-1.5 text-xs text-slate-500">
-              <input type="checkbox" name="onlyAuthorVisible" className="h-3.5 w-3.5" />
-              仅楼主可见（私密回复）
-            </label>
-            <button type="submit" className="btn">
-              回复
-            </button>
-          </div>
-        </form>
+        <ReplyBox
+          postId={post.id}
+          disabled={replyCapReached}
+          capHint="你和楼主的对话已达 20 轮上限，无法继续回复"
+        />
 
         {/* 回复列表 */}
         {visibleComments.length === 0 ? (
@@ -186,23 +205,34 @@ export default async function PostDetailPage({
                   c.onlyAuthorVisible ? "border-amber-200 bg-amber-50" : ""
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 text-slate-500">
-                    <span className="font-medium text-slate-700">{c.author.nickname}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-200 text-[11px] font-medium text-slate-600">
+                      {c.author.nickname.slice(0, 1)}
+                    </span>
+                    <span className="font-medium text-slate-800">{c.author.nickname}</span>
                     {c.authorId === postAuthorId && <span className="chip">楼主</span>}
-                    {c.onlyAuthorVisible && <span className="chip bg-amber-100 text-amber-700">私密</span>}
-                    <span>{c.createdAt.toLocaleString("zh-CN")}</span>
+                    {c.authorId === user.id && <span className="chip !bg-slate-900 !text-white">我</span>}
+                    {c.onlyAuthorVisible && (
+                      <span className="chip bg-amber-100 text-amber-700">私密</span>
+                    )}
+                    <span className="text-slate-400">{c.createdAt.toLocaleString("zh-CN")}</span>
                   </div>
                   {(c.authorId === user.id || isAdminUser) && (
                     <form action={deleteComment}>
                       <input type="hidden" name="commentId" value={c.id} />
-                      <button type="submit" className="text-xs text-red-500 hover:text-red-600">
+                      <button
+                        type="submit"
+                        className="tap text-xs text-red-500 hover:text-red-600"
+                      >
                         删除
                       </button>
                     </form>
                   )}
                 </div>
-                <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{c.content}</p>
+                <p className="whitespace-pre-line text-sm leading-6 text-slate-700">
+                  {c.content}
+                </p>
               </div>
             ))}
           </div>

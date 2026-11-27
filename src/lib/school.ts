@@ -5,7 +5,7 @@
 // 这里只保留格式和年份范围；如需调整位数，只改 pattern 和下面的注释即可。
 
 export const SCHOOL = {
-  name: "校内论坛",
+  name: "blackmoon校内论坛",
 
   pattern:
     /^(?<year>\d{4})(?<college>\d{2})(?<major>\d{2})(?<classNo>\d{2})(?<serial>\d{2})$/,
