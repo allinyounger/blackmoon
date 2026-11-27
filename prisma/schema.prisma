@@ -1,4 +1,4 @@
-// 校内论坛 —— 超轻量 MVP 数据模型
+// blackmoon校内论坛 —— 超轻量 MVP 数据模型
 // 注意：SQLite + Prisma 不支持 enum，状态统一用 String 约束
 
 generator client {
@@ -24,7 +24,7 @@ model User {
   majorCode     String?
   majorName     String?
   classNo       Int?
-  serialNo      Int?
+  serialNo      Int?      @unique // 论坛内用户序号（由 UserSequence 生成，超管可手动调整）
   status        String   @default("ACTIVE") // ACTIVE | BANNED
   createdAt     DateTime @default(now())
 
@@ -34,6 +34,7 @@ model User {
   notifications Notification[]
   tagRequests   TagRequest[]
   comments      Comment[]
+  dismissedPosts DismissedPost[]
 }
 
 model InviteCode {
@@ -77,6 +78,7 @@ model TagRequest {
 
 model Post {
   id          String    @id @default(cuid())
+  serialNo    Int?      @unique // 管理员可见的帖子序号（由 PostSequence 生成）
   authorId    String
   author      User      @relation("PostAuthor", fields: [authorId], references: [id])
   title       String
@@ -92,9 +94,34 @@ model Post {
   tags     PostTag[]
   members  MatchGroupMember[]
   comments Comment[]
+  dismissedBy DismissedPost[]
 
   @@index([authorId])
   @@index([createdAt])
+}
+
+// 帖子序号生成器（单行表，id 恒为 1）
+model PostSequence {
+  id    Int @id @default(1)
+  value Int @default(0)
+}
+
+// 用户序号生成器（单行表，id 恒为 1）
+model UserSequence {
+  id    Int @id @default(1)
+  value Int @default(0)
+}
+
+// 用户从「匹配到的别人的帖子」列表里移除的记录（只影响自己的视图）
+model DismissedPost {
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@id([userId, postId])
+  @@index([userId])
 }
 
 // 帖子下的回复/评论
@@ -162,6 +189,17 @@ model Notification {
   createdAt DateTime  @default(now())
 
   @@index([userId, readAt])
+}
+
+// 首页公告，仅超级管理员可增删改
+model Announcement {
+  id        String   @id @default(cuid())
+  content   String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, createdAt])
 }
 
 // 管理员维护的学院 / 专业代码表，用于校验学号

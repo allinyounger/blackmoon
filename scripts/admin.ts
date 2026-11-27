@@ -18,6 +18,19 @@ function randomCode(length = 10): string {
   return out;
 }
 
+// 生成下一个用户序号（UserSequence 单行表，原子递增）
+async function nextUserSerialNo(): Promise<number> {
+  const seq = await prisma.$transaction(async (tx) => {
+    return tx.userSequence.upsert({
+      where: { id: 1 },
+      update: { value: { increment: 1 } },
+      create: { id: 1, value: 1 },
+      select: { value: true },
+    });
+  });
+  return seq.value;
+}
+
 async function createInvites() {
   const count = Number(arg("count") ?? 1);
   const uses = Number(arg("uses") ?? 1);
@@ -114,7 +127,7 @@ async function bindStudentNo() {
       majorCode: parsed.value.majorCode,
       majorName: major.name,
       classNo: parsed.value.classNo,
-      serialNo: parsed.value.serialNo,
+      // 注意：serialNo 现在是论坛内用户序号（UserSequence 生成），不被学号覆盖
     },
   });
   console.log(`已绑定：${user.nickname} → ${studentNo}（${college.name} ${major.name}）`);
@@ -163,6 +176,7 @@ async function createAdmin() {
     process.exit(1);
   }
 
+  const serialNo = await nextUserSerialNo();
   await prisma.user.create({
     data: {
       nickname,
@@ -170,9 +184,10 @@ async function createAdmin() {
       passwordHash: await bcrypt.hash(password, 10),
       authLevel: "INVITE",
       role: "SUPER_ADMIN",
+      serialNo,
     },
   });
-  console.log(`已创建超级管理员：${nickname}`);
+  console.log(`已创建超级管理员：${nickname}（序号 #${serialNo}）`);
 }
 
 async function setRole(role: "ADMIN" | "USER" | "SUPER_ADMIN") {

@@ -37,6 +37,11 @@ const TAGS: { name: string; slug: string; category: string }[] = [
   { name: "食堂约饭", slug: "canteen", category: "生活" },
 ];
 
+const DEFAULT_ANNOUNCEMENT =
+  "此论坛用于需求匹配，发帖后带上标签，其他人发的同样标签的帖子会推送给你。\n" +
+  "不发帖则不推送任何分散注意力的无关内容。\n" +
+  "无吐槽吃瓜等娱乐内容。所以发帖请带标签。";
+
 async function main() {
   for (const tag of TAGS) {
     await prisma.tag.upsert({
@@ -46,6 +51,15 @@ async function main() {
     });
   }
   console.log(`已写入 ${TAGS.length} 个标签`);
+
+  const existing = await prisma.announcement.findFirst({
+    where: { content: DEFAULT_ANNOUNCEMENT },
+    select: { id: true },
+  });
+  if (!existing) {
+    await prisma.announcement.create({ data: { content: DEFAULT_ANNOUNCEMENT } });
+    console.log("已写入默认公告");
+  }
 }
 
 main()
