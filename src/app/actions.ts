@@ -529,14 +529,41 @@ export async function createComment(formData: FormData): Promise<void> {
     select: { id: true },
   });
 
-  // 如果回复选择仅楼主可见，给楼主发一条站内通知
-  if (onlyAuthorVisible && post.authorId !== user.id) {
-    await notify(
-      post.authorId,
-      "DIRECT",
-      `${user.nickname} 给你发了一条私密回复`,
-      content.length > 50 ? content.slice(0, 50) + "…" : content,
-      `/posts/${postId}`
+  const excerpt = content.length > 50 ? `${content.slice(0, 50)}…` : content;
+
+  if (onlyAuthorVisible) {
+    // 私密回复只通知楼主
+    if (post.authorId !== user.id) {
+      await notify(
+        post.authorId,
+        "DIRECT",
+        `${user.nickname} 给你发了一条私密回复`,
+        excerpt,
+        `/posts/${postId}`
+      );
+    }
+  } else {
+    // 公开回复：通知楼主以及参与过本帖讨论的其他人（不含自己）
+    const previousCommenters = await prisma.comment.findMany({
+      where: { postId, deletedAt: null, authorId: { not: user.id } },
+      select: { authorId: true },
+      distinct: ["authorId"],
+    });
+
+    const targets = new Set<string>();
+    if (post.authorId !== user.id) targets.add(post.authorId);
+    for (const item of previousCommenters) targets.add(item.authorId);
+
+    await Promise.all(
+      Array.from(targets).map((userId) =>
+        notify(
+          userId,
+          "DIRECT",
+          `${user.nickname} 回复了「${post.title}」`,
+          excerpt,
+          `/posts/${postId}`
+        )
+      )
     );
   }
 
