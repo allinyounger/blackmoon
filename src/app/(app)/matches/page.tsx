@@ -105,18 +105,16 @@ export default async function MatchesPage() {
                           <span className="ml-1 chip bg-amber-100 text-amber-700">仅作者可见</span>
                         )}
                       </Link>
-                      {member.post.authorId !== user.id && (
-                        <form action={dismissMatchedPost} className="shrink-0">
-                          <input type="hidden" name="postId" value={member.post.id} />
-                          <input type="hidden" name="returnTo" value="/matches" />
-                          <button
-                            type="submit"
-                            className="tap text-xs text-slate-400 hover:text-red-500"
-                          >
-                            移除
-                          </button>
-                        </form>
-                      )}
+                      <form action={dismissMatchedPost} className="shrink-0">
+                        <input type="hidden" name="postId" value={member.post.id} />
+                        <input type="hidden" name="returnTo" value="/matches" />
+                        <button
+                          type="submit"
+                          className="tap text-xs text-slate-400 hover:text-red-500"
+                        >
+                          移除
+                        </button>
+                      </form>
                     </li>
                   ))}
                 </ul>

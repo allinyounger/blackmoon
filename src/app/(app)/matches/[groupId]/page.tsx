@@ -108,17 +108,15 @@ export default async function MatchDetailPage({
                   <span className="text-slate-400">对方没有留联系方式，可以在帖子里找线索</span>
                 )}
               </div>
-              {member.post.authorId !== user.id && (
-                <div className="flex justify-end">
-                  <form action={dismissMatchedPost}>
-                    <input type="hidden" name="postId" value={member.post.id} />
-                    <input type="hidden" name="returnTo" value={`/matches/${groupId}`} />
-                    <button type="submit" className="tap text-xs text-slate-400 hover:text-red-500">
-                      不感兴趣，移除
-                    </button>
-                  </form>
-                </div>
-              )}
+              <div className="flex justify-end">
+                <form action={dismissMatchedPost}>
+                  <input type="hidden" name="postId" value={member.post.id} />
+                  <input type="hidden" name="returnTo" value={`/matches/${groupId}`} />
+                  <button type="submit" className="tap text-xs text-slate-400 hover:text-red-500">
+                    不感兴趣，移除
+                  </button>
+                </form>
+              </div>
             </article>
           );
         })}

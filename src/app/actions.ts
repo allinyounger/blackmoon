@@ -391,10 +391,9 @@ export async function dismissMatchedPost(formData: FormData): Promise<void> {
 
   const post = await prisma.post.findUnique({
     where: { id: postId },
-    select: { authorId: true, deletedAt: true },
+    select: { id: true },
   });
-  if (!post || post.deletedAt) fail(redirectTo, "帖子不存在");
-  if (post.authorId === user.id) fail(redirectTo, "不能移除自己的帖子");
+  if (!post) fail(redirectTo, "帖子不存在");
 
   await prisma.dismissedPost.upsert({
     where: { userId_postId: { userId: user.id, postId } },
