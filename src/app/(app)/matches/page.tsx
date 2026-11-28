@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { dismissMatchedPost } from "@/app/actions";
 import { isAdmin, requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { sweepUserPosts } from "@/lib/matching";
@@ -8,7 +9,7 @@ export default async function MatchesPage() {
   const isAdminUser = isAdmin(user);
   await sweepUserPosts(user.id);
 
-  const [memberships, unread] = await Promise.all([
+  const [memberships, unread, dismissedRows] = await Promise.all([
     prisma.matchGroupMember.findMany({
       where: { userId: user.id },
       include: {
@@ -39,7 +40,13 @@ export default async function MatchesPage() {
       orderBy: { createdAt: "desc" },
       take: 5,
     }),
+    prisma.dismissedPost.findMany({
+      where: { userId: user.id },
+      select: { postId: true },
+    }),
   ]);
+
+  const dismissedPostIds = new Set(dismissedRows.map((row) => row.postId));
 
   return (
     <div className="space-y-4">
@@ -74,6 +81,7 @@ export default async function MatchesPage() {
           {memberships.map(({ group }) => {
             // 过滤掉被管理员隐藏的、不是自己的帖子
             const visibleMembers = group.members.filter((m) => {
+              if (dismissedPostIds.has(m.post.id)) return false;
               if (!m.post.hiddenByAdmin) return true;
               if (isAdminUser) return true;
               if (m.post.authorId === user.id) return true;
@@ -81,26 +89,38 @@ export default async function MatchesPage() {
             });
 
             return (
-              <Link
-                key={group.id}
-                href={`/matches/${group.id}`}
-                className="card block transition hover:border-slate-300"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="chip !bg-slate-900 !text-white">#{group.tag.name}</span>
-                  <span className="text-xs text-slate-400">{visibleMembers.length} 人可见</span>
-                </div>
+              <article key={group.id} className="card transition hover:border-slate-300">
+                <Link href={`/matches/${group.id}`} className="block">
+                  <div className="flex items-center justify-between">
+                    <span className="chip !bg-slate-900 !text-white">#{group.tag.name}</span>
+                    <span className="text-xs text-slate-400">{visibleMembers.length} 人可见</span>
+                  </div>
+                </Link>
                 <ul className="mt-2 space-y-1 text-sm text-slate-600">
                   {visibleMembers.map((member) => (
-                    <li key={member.id}>
-                      {member.post.author.nickname}：{member.post.title}
-                      {member.post.hiddenByAdmin && (
-                        <span className="ml-1 chip bg-amber-100 text-amber-700">仅作者可见</span>
+                    <li key={member.id} className="flex items-center gap-2">
+                      <Link href={`/matches/${group.id}`} className="min-w-0 flex-1">
+                        {member.post.author.nickname}：{member.post.title}
+                        {member.post.hiddenByAdmin && (
+                          <span className="ml-1 chip bg-amber-100 text-amber-700">仅作者可见</span>
+                        )}
+                      </Link>
+                      {member.post.authorId !== user.id && (
+                        <form action={dismissMatchedPost} className="shrink-0">
+                          <input type="hidden" name="postId" value={member.post.id} />
+                          <input type="hidden" name="returnTo" value="/matches" />
+                          <button
+                            type="submit"
+                            className="tap text-xs text-slate-400 hover:text-red-500"
+                          >
+                            移除
+                          </button>
+                        </form>
                       )}
                     </li>
                   ))}
                 </ul>
-              </Link>
+              </article>
             );
           })}
         </div>

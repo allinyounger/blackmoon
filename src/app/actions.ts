@@ -385,13 +385,16 @@ export async function repushPost(formData: FormData): Promise<void> {
 export async function dismissMatchedPost(formData: FormData): Promise<void> {
   const user = await requireUser();
   const postId = field(formData, "postId");
+  const returnTo = field(formData, "returnTo");
+  const redirectTo =
+    returnTo === "/matches" || returnTo.startsWith("/matches/") ? returnTo : "/";
 
   const post = await prisma.post.findUnique({
     where: { id: postId },
     select: { authorId: true, deletedAt: true },
   });
-  if (!post || post.deletedAt) fail("/", "帖子不存在");
-  if (post.authorId === user.id) fail("/", "不能移除自己的帖子");
+  if (!post || post.deletedAt) fail(redirectTo, "帖子不存在");
+  if (post.authorId === user.id) fail(redirectTo, "不能移除自己的帖子");
 
   await prisma.dismissedPost.upsert({
     where: { userId_postId: { userId: user.id, postId } },
@@ -399,7 +402,7 @@ export async function dismissMatchedPost(formData: FormData): Promise<void> {
     create: { userId: user.id, postId },
   });
 
-  fail("/", "", { notice: "已从匹配列表移除" });
+  fail(redirectTo, "", { notice: "已从匹配列表移除" });
 }
 
 // 管理员：强制隐藏帖子（仅作者自己可见）
@@ -476,12 +479,48 @@ export async function requestTag(formData: FormData): Promise<void> {
   fail("/tags/request", "", { notice: `已提交标签「${name}」的申请，审批通过后即可使用` });
 }
 
+// 查看单条通知：标记该条已读，然后跳转到通知指向的页面
+export async function markNotificationRead(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const id = field(formData, "notificationId");
+
+  const notification = await prisma.notification.findUnique({
+    where: { id },
+    select: { userId: true, readAt: true, link: true },
+  });
+  if (!notification || notification.userId !== user.id) {
+    fail("/notifications", "通知不存在");
+  }
+
+  if (!notification.readAt) {
+    await prisma.notification.update({
+      where: { id },
+      data: { readAt: new Date() },
+    });
+  }
+
+  redirect(notification.link || "/notifications");
+}
+
 export async function markAllRead(): Promise<void> {
   const user = await requireUser();
   await prisma.notification.updateMany({
     where: { userId: user.id, readAt: null },
     data: { readAt: new Date() },
   });
+  redirect("/notifications");
+}
+
+// 删除自己的通知
+export async function deleteNotification(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const id = field(formData, "notificationId");
+
+  const result = await prisma.notification.deleteMany({
+    where: { id, userId: user.id },
+  });
+  if (result.count === 0) fail("/notifications", "通知不存在");
+
   redirect("/notifications");
 }
 

@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { markAllRead } from "@/app/actions";
+import { deleteNotification, markAllRead, markNotificationRead } from "@/app/actions";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
@@ -45,14 +44,24 @@ export default async function NotificationsPage() {
               </>
             );
 
-            return item.link ? (
-              <Link key={item.id} href={item.link} className="card block hover:border-slate-300">
-                {body}
-              </Link>
-            ) : (
-              <div key={item.id} className="card">
-                {body}
-              </div>
+            // 点击即视为已读：标记该条通知后再跳转到目标页
+            return (
+              <article key={item.id} className="card">
+                <div className="flex items-start gap-3">
+                  <form action={markNotificationRead} className="min-w-0 flex-1">
+                    <input type="hidden" name="notificationId" value={item.id} />
+                    <button type="submit" className="block w-full cursor-pointer text-left">
+                      {body}
+                    </button>
+                  </form>
+                  <form action={deleteNotification} className="shrink-0">
+                    <input type="hidden" name="notificationId" value={item.id} />
+                    <button type="submit" className="tap text-xs text-slate-400 hover:text-red-500">
+                      删除
+                    </button>
+                  </form>
+                </div>
+              </article>
             );
           })}
         </div>

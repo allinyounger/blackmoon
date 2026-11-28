@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { dismissMatchedPost } from "@/app/actions";
 import { isAdmin, requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
@@ -50,8 +51,15 @@ export default async function MatchDetailPage({
 
   if (!group) notFound();
 
-  // 过滤：被隐藏的帖子仅作者自己或管理员可见
+  const dismissedRows = await prisma.dismissedPost.findMany({
+    where: { userId: user.id },
+    select: { postId: true },
+  });
+  const dismissedPostIds = new Set(dismissedRows.map((row) => row.postId));
+
+  // 过滤：已移除的帖子不再展示；被隐藏的帖子仅作者自己或管理员可见
   const visibleMembers = group.members.filter((m) => {
+    if (dismissedPostIds.has(m.post.id)) return false;
     if (!m.post.hiddenByAdmin) return true;
     if (isAdminUser) return true;
     if (m.post.authorId === user.id) return true;
@@ -100,6 +108,17 @@ export default async function MatchDetailPage({
                   <span className="text-slate-400">对方没有留联系方式，可以在帖子里找线索</span>
                 )}
               </div>
+              {member.post.authorId !== user.id && (
+                <div className="flex justify-end">
+                  <form action={dismissMatchedPost}>
+                    <input type="hidden" name="postId" value={member.post.id} />
+                    <input type="hidden" name="returnTo" value={`/matches/${groupId}`} />
+                    <button type="submit" className="tap text-xs text-slate-400 hover:text-red-500">
+                      不感兴趣，移除
+                    </button>
+                  </form>
+                </div>
+              )}
             </article>
           );
         })}
